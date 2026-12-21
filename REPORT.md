@@ -83,17 +83,32 @@ Correlation with temperature: **UV index +0.48**, **|latitude| −0.55**, **pres
 ## 4. Forecasting (Basic + Advanced)
 
 The time axis comes from **`last_updated`**. All models use a **strict chronological split**: the **last 60 days (15 Aug – 13 Oct 2026) are held out** and never seen in training or tuning.
-Metrics: **MAE**, **RMSE**, **MAPE** (skipping |actual| < 1 °C, where it blows up) and **R²**.
+### Choosing the metrics
+
+Forecasting temperature is a **regression** problem: the target is a continuous number. Classification metrics like precision, recall or accuracy don't apply to it. I use:
+
+| Metric | What it tells you | Why it's here |
+|---|---|---|
+| **MAE** (mean absolute error, °C) | Average size of the miss | Easy to explain ("off by 1.2 °C on average"), so it's the main metric |
+| **RMSE** (°C) | Like MAE, but squares the errors first | Penalises big misses more. RMSE ≫ MAE means occasional large errors |
+| **MAPE** (%) | Error as a % of the actual value | Skipped when \|actual\| < 1 °C, because dividing by ~0 °C blows up |
+| **R²** | Share of the variation explained (1 = perfect) | Can be low even with a small MAE if the test window barely varies |
+| **Bias** (°C) | Mean of (forecast − actual) | Shows systematic over- or under-forecasting |
+| **Skill vs baseline** (%) | 1 − MAE_model / MAE_baseline | Shows the model is better than a naive guess, not just "small error" |
+
+Precision and recall *do* apply to anomaly detection, a yes/no task. Section 5 measures them there.
+
+**Leakage checks:** time-ordered splits only (no shuffling). Every city-model feature uses data up to the day before, except the observation hour, which is known in advance from the capture schedule. Hyper-parameters and ensemble weights are chosen on a validation window *before* the test window. The test window is used only once, for the final scores.
 
 ### 4.1 Global mean temperature, 60-day horizon
 
-| Model | Role | MAE °C | RMSE °C | MAPE % | R² |
-|---|---|---|---|---|---|
-| Seasonal naive (same day last year) | baseline | 1.411 | 1.518 | 6.41 | −1.67 |
-| **Harmonic regression** (trend + 3 yearly Fourier pairs) | **basic model** | 0.428 | 0.549 | 1.99 | 0.65 |
-| Holt-Winters (damped trend, additive yearly seasonality) | advanced | 0.392 | 0.508 | 1.83 | 0.70 |
-| SARIMAX(1,1,2) + Fourier exogenous terms (order chosen by AIC on train) | advanced | **0.327** | 0.412 | **1.50** | 0.80 |
-| **Ensemble** (mean of the three models) | advanced | 0.334 | **0.411** | 1.55 | **0.81** |
+| Model | Role | MAE °C | RMSE °C | MAPE % | R² | Bias °C | Skill vs naive |
+|---|---|---|---|---|---|---|---|
+| Seasonal naive (same day last year) | baseline | 1.411 | 1.518 | 6.41 | −1.67 | +1.38 | 0 % |
+| **Harmonic regression** (trend + 3 yearly Fourier pairs) | **basic model** | 0.428 | 0.549 | 1.99 | 0.65 | −0.32 | 70 % |
+| Holt-Winters (damped trend, additive yearly seasonality) | advanced | 0.392 | 0.508 | 1.83 | 0.70 | −0.15 | 72 % |
+| SARIMAX(1,1,2) + Fourier exogenous terms (order chosen by AIC on train) | advanced | **0.327** | 0.412 | **1.50** | 0.80 | +0.10 | **77 %** |
+| **Ensemble** (mean of the three models) | advanced | 0.334 | **0.411** | 1.55 | **0.81** | −0.13 | 76 % |
 
 ![Global forecast](reports/figures/10_global_forecast_comparison.png)
 
@@ -107,34 +122,56 @@ Metrics: **MAE**, **RMSE**, **MAPE** (skipping |actual| < 1 °C, where it blows 
 
 A harder, more useful task: predict **tomorrow's temperature in each city**.
 Features (all known by the end of day *t−1*): temperature lags 1/2/3/7/14 days, 7- and 30-day rolling means, same day last year, yesterday's humidity, pressure, wind, cloud, rain and UV, latitude and longitude, day-of-year sin/cos, and the **observation hour** (sin/cos, plus yesterday's hour).
-Split: train (to 15 Jun 2026, 143k rows) → validation (60 days, used only for ensemble weights) → test (last 60 days, 10.9k rows).
+Split: train (to 15 Jun 2026, 143k rows) → validation (60 days, used only for LightGBM tuning and ensemble weights) → test (last 60 days, 10.9k rows).
 
-| Model | MAE °C | RMSE °C | MAPE % | R² |
-|---|---|---|---|---|
-| Persistence (tomorrow = today) | 1.321 | 1.979 | 8.12 | 0.917 |
-| Ridge regression (standardised) | 1.311 | 1.831 | 7.86 | 0.929 |
-| Random Forest | 1.222 | 1.781 | 7.56 | 0.933 |
-| **LightGBM** | **1.195** | **1.720** | **7.27** | **0.937** |
-| XGBoost | 1.201 | 1.727 | 7.28 | 0.937 |
-| Ensemble (weights ∝ 1/validation MAE) | 1.201 | 1.731 | 7.32 | 0.937 |
+LightGBM tuning (validation MAE): 4 settings of tree size and learning rate scored between 1.345 and 1.353 °C. The best was `num_leaves=63, learning_rate=0.03, min_child_samples=50`. Tuning is worth only ~0.01 °C here, so the features matter much more than the hyper-parameters.
+
+| Model | MAE °C | RMSE °C | MAPE % | R² | Bias °C | Skill vs persistence |
+|---|---|---|---|---|---|---|
+| Persistence (tomorrow = today) | 1.321 | 1.979 | 8.12 | 0.917 | +0.06 | 0 % |
+| Ridge regression (standardised) | 1.305 | 1.821 | 7.79 | 0.930 | −0.26 | 1.2 % |
+| Random Forest | 1.217 | 1.772 | 7.50 | 0.934 | +0.02 | 7.9 % |
+| **LightGBM (tuned)** | **1.192** | **1.716** | 7.24 | **0.938** | −0.10 | **9.8 %** |
+| XGBoost | 1.197 | 1.721 | **7.23** | 0.937 | −0.12 | 9.4 % |
+| Ensemble (weights ∝ 1/validation MAE) | 1.197 | 1.724 | 7.27 | 0.937 | −0.11 | 9.4 % |
+
+**Rolling-origin backtest.** One 60-day window could be lucky, so I repeat the whole train-then-test cycle on the three most recent 60-day windows. MAE in °C:
+
+| Test window | Persistence | Ridge | Random Forest | LightGBM | XGBoost | Ensemble (mean) |
+|---|---|---|---|---|---|---|
+| 15 Aug – 13 Oct 2026 | 1.321 | 1.305 | 1.217 | 1.190 | 1.198 | 1.197 |
+| 16 Jun – 14 Aug 2026 | 1.458 | 1.383 | 1.354 | 1.345 | 1.350 | 1.337 |
+| 17 Apr – 15 Jun 2026 | 1.597 | 1.493 | 1.472 | 1.437 | 1.441 | 1.438 |
+| **Mean ± std** | 1.459 ± 0.14 | 1.394 ± 0.09 | 1.348 ± 0.13 | **1.324 ± 0.13** | 1.330 ± 0.12 | **1.324 ± 0.12** |
+
+The ranking is the same in every window: boosted trees and the ensemble beat Random Forest, which beats Ridge, which beats persistence. Across the three windows, the ensemble ties LightGBM for best average.
 
 ![City models](reports/figures/12_city_model_comparison.png)
 ![City examples](reports/figures/13_city_forecast_examples.png)
 
-- Gradient boosting improves on persistence by **~10 % MAE and ~13 % RMSE**. The gain on RMSE is larger, so the models mostly avoid persistence's big misses on days when the weather turns.
+- Gradient boosting improves on persistence by **~10 % MAE and ~13 % RMSE** on the final window, and by 9 % MAE on average across the backtest. The gain on RMSE is larger, so the models mostly avoid persistence's big misses on days when the weather turns.
 - The ensemble's validation weights are almost equal (0.25 each), because the four models scored within 0.02 °C of each other on validation. So the ensemble roughly matches the best single model rather than beating it. With such similar members, a better ensemble would need more diverse models (e.g. a sequence model), not just reweighting.
-- **Easiest cities:** stable tropical climates (Colombo 0.25 °C, Apia 0.29 °C, Majuro, Port of Spain, Panama City 0.33 °C). **Hardest:** continental climates with big day-to-day swings (Tokyo 2.8 °C, Ulaanbaatar 2.7 °C, Bishkek, Astana, Sarajevo).
+- **Easiest cities:** stable tropical climates (Colombo 0.26 °C, Apia 0.30 °C, Majuro, Castries, Port of Spain 0.33 °C). **Hardest:** continental climates with big day-to-day swings (Tokyo 2.8 °C, Bishkek 2.7 °C, Ulaanbaatar 2.6 °C, Astana, Sarajevo).
 
 ## 5. Anomaly detection (Advanced)
 
 Two complementary methods:
 
-1. **Isolation Forest** (multivariate, 8 z-scored weather variables, 1 % contamination): flags **1,683** observations. Compared with normal days, they average **2.0 mm vs 0.1 mm rain**, **26 vs 13 kph wind**, **70 % vs 40 % cloud** and **1,005 vs 1,014 mb pressure**. In other words, it finds **storms**. Oceania (Pacific islands, cyclones) has the highest rate at ~3 %.
+1. **Isolation Forest** (multivariate, 8 z-scored weather variables, contamination set to 1 %, i.e. it flags the most unusual 1 %): flags **1,683** observations. Compared with normal days, they average **2.0 mm vs 0.1 mm rain**, **26 vs 13 kph wind**, **70 % vs 40 % cloud** and **1,005 vs 1,014 mb pressure**. In other words, it finds **storms**. Oceania (Pacific islands, cyclones) has the highest rate at ~3 %.
 2. **Seasonally-aware robust z-score** (univariate): each day's deviation from the city's own 31-day rolling median, scaled by the median absolute deviation (MAD, floored at 1 °C so very stable tropical cities aren't over-flagged); |z| > 3.5 → anomaly. Flags **1,772** temperature anomalies.
 
 ![Anomalies](reports/figures/20_anomaly_detection.png)
 
-The city with the most temperature anomalies, **Caracas**, shows **level shifts** between ~18 °C and ~25 °C that last for months. The likely cause is the feed switching between weather stations at different elevations (Caracas sits at ~900 m, next to a coastal plain). So this "anomaly" is a data-source problem, and the method is useful as a **data-quality monitor** as well as for spotting extreme weather. Strong single-day examples: Havana 8.1 °C on 25 Feb 2026 (z = −8.8) and Jerusalem 39 °C on 23 Apr 2025 (z = +8.4, a spring heatwave).
+The city with the most temperature anomalies, **Caracas**, shows **level shifts** between ~18 °C and ~25 °C that last for months. The likely cause is the feed switching between weather stations at different elevations (Caracas sits at ~900 m, next to a coastal plain). So this "anomaly" is a data-source problem, and the method is useful as a **data-quality monitor** as well as for spotting extreme weather. **How good are the detectors? (precision & recall).** The data has no "true anomaly" labels, so I made some: I shifted the temperature on **500 random city-days by ±6 to ±15 °C**, then re-ran both detectors.
+
+| Detector | Recall (injected spikes found) | Precision (flags that were injected) | F1 |
+|---|---|---|---|
+| Robust z-score | **78.8 %** (57 % for 6–9 °C shifts, 83 % for 9–12 °C, 97 % for 12–15 °C) | 18.3 % | 0.30 |
+| Isolation Forest | 2.0 % | 0.6 % | 0.01 |
+
+The precision figures are a lower bound. Of the robust z-score's 2,154 flags, 394 are injected spikes. The rest are about the same number (~1,770) of real anomalies it flagged before any injection, and those count as "false" here only because they have no label. Isolation Forest barely notices a temperature-only spike, because it looks at all 8 variables together. The lesson: **use the robust z-score for single-variable data errors and Isolation Forest for unusual weather combinations (storms)**.
+
+Strong single-day examples: Havana 8.1 °C on 25 Feb 2026 (z = −8.8) and Jerusalem 39 °C on 23 Apr 2025 (z = +8.4, a spring heatwave).
 
 ## 6. Climate analysis (Advanced)
 
@@ -178,7 +215,7 @@ Two questions, with three different techniques:
 ![Feature importance](reports/figures/25_feature_importance.png)
 
 - (a) **|latitude| is the top driver under all three methods**, followed by latitude, pressure and humidity. UV index ranks high by gain but much lower by permutation: gain over-credits features the trees split on often, and UV is largely redundant with latitude and season. Disagreements like this are why it's worth comparing several methods.
-- (b) The forecaster is dominated by **yesterday's temperature** (shuffling it adds 3.2 °C to MAE), then the 30- and 7-day rolling means and latitude. **Observation hour** (yesterday's and today's) comes next, ahead of humidity and pressure. That confirms the time-of-day drift found in §6 has predictive value.
+- (b) The forecaster is dominated by **yesterday's temperature** (shuffling it adds 3.4 °C to MAE), then the 7- and 30-day rolling means. **Observation hour** (today's and yesterday's) comes next, ahead of latitude, humidity and pressure. That confirms the time-of-day drift found in §6 has predictive value.
 
 ## 9. Spatial & geographical patterns (Advanced)
 
@@ -197,7 +234,7 @@ Two questions, with three different techniques:
 
 **What worked**
 - A simple, interpretable seasonal model (harmonic regression) already beats the naive baseline by 3×. Combining it with Holt-Winters and SARIMAX gives the most stable 60-day forecast (MAE 0.33 °C).
-- For next-day city forecasts, gradient boosting with lag features beats persistence by ~10 % MAE and ~13 % RMSE.
+- For next-day city forecasts, gradient boosting with lag features beats persistence by ~10 % MAE and ~13 % RMSE, and the ranking holds across a 3-window backtest.
 
 **What I learned about the data**
 - The biggest wins came from **data understanding**, not model tuning: the feed-glitch day, mis-geocoded names, station switches (Caracas) and especially the **observation-time drift**. Any long-term climate claim from this dataset must control for observation hour.

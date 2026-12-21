@@ -38,15 +38,24 @@ warnings.filterwarnings("ignore")
 
 
 # --------------------------------------------------------------------------- metrics
-def metrics(y_true, y_pred) -> dict:
+def metrics(y_true, y_pred, baseline_pred=None) -> dict:
+    """Regression metrics. ``baseline_pred`` adds a skill score:
+    the % reduction in MAE compared with the naive baseline (0 % = no better
+    than the baseline, 100 % = perfect)."""
     y_true, y_pred = np.asarray(y_true, float), np.asarray(y_pred, float)
     nz = np.abs(y_true) > 1.0  # MAPE is unstable near 0 °C
-    return {
-        "MAE": round(float(mean_absolute_error(y_true, y_pred)), 3),
+    mae = mean_absolute_error(y_true, y_pred)
+    out = {
+        "MAE": round(float(mae), 3),
         "RMSE": round(float(np.sqrt(mean_squared_error(y_true, y_pred))), 3),
         "MAPE_%": round(float(np.mean(np.abs((y_true[nz] - y_pred[nz]) / y_true[nz])) * 100), 2),
         "R2": round(float(r2_score(y_true, y_pred)), 3),
+        "Bias": round(float(np.mean(y_pred - y_true)), 3),
     }
+    if baseline_pred is not None:
+        base = mean_absolute_error(y_true, np.asarray(baseline_pred, float))
+        out["Skill_vs_baseline_%"] = round(float((1 - mae / base) * 100), 1)
+    return out
 
 
 # --------------------------------------------------------------------------- A. global series
@@ -96,7 +105,8 @@ def forecast_global(series: pd.Series) -> dict:
     ens_members = ["Harmonic regression", "Holt-Winters", "SARIMAX + Fourier"]
     preds["Ensemble (mean)"] = np.mean([preds[m] for m in ens_members], axis=0)
 
-    scores = {name: metrics(test.values, p) for name, p in preds.items()}
+    base = preds["Seasonal naive (last year)"]
+    scores = {name: metrics(test.values, p, base) for name, p in preds.items()}
 
     # Plot
     fig, ax = plt.subplots(figsize=(14, 5))
@@ -150,7 +160,11 @@ def build_panel(df: pd.DataFrame) -> pd.DataFrame:
     shifted = g[C.TARGET].shift(1)
     d["temp_roll7"] = shifted.groupby(d["location_name"]).transform(lambda s: s.rolling(7, min_periods=3).mean())
     d["temp_roll30"] = shifted.groupby(d["location_name"]).transform(lambda s: s.rolling(30, min_periods=10).mean())
-    d["temp_last_year"] = g[C.TARGET].shift(365)
+    # same calendar day one year earlier (matched on date, not row position)
+    ly = d[["location_name", "date", C.TARGET]].rename(columns={C.TARGET: "temp_last_year"})
+    ly["date"] = ly["date"] + pd.Timedelta(days=365)
+    d = d.merge(ly, on=["location_name", "date"], how="left")
+    g = d.groupby("location_name")
     for col in LAG_FEATURES:
         d[f"{col}_lag1"] = g[col].shift(1)
     # Gaps between records: a lag is only valid if the previous record is yesterday
@@ -179,14 +193,28 @@ def forecast_cities(df: pd.DataFrame) -> dict:
     va = panel[(panel.date >= val_start) & (panel.date < test_start)]
     te = panel[panel.date >= test_start]
 
+    # Small hyper-parameter search for LightGBM, scored on the validation
+    # window only (the test window is never used for any choice).
+    grid = [dict(num_leaves=31, learning_rate=0.05, min_child_samples=20),
+            dict(num_leaves=63, learning_rate=0.05, min_child_samples=20),
+            dict(num_leaves=63, learning_rate=0.03, min_child_samples=50),
+            dict(num_leaves=127, learning_rate=0.03, min_child_samples=50)]
+    tuning = []
+    for params in grid:
+        m = lgb.LGBMRegressor(n_estimators=800, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                              random_state=C.RANDOM_STATE, verbose=-1, **params)
+        m.fit(tr[features], tr[C.TARGET])
+        tuning.append({**params, "val_MAE": round(float(mean_absolute_error(va[C.TARGET], m.predict(va[features]))), 4)})
+    best_lgb = min(tuning, key=lambda r: r["val_MAE"])
+    best_lgb_params = {k: v for k, v in best_lgb.items() if k != "val_MAE"}
+
     def make_models():
         return {
             "Ridge": make_pipeline(StandardScaler(), Ridge(alpha=1.0)),
             "Random Forest": RandomForestRegressor(n_estimators=150, max_depth=18, min_samples_leaf=5,
                                                    max_samples=0.5, n_jobs=-1, random_state=C.RANDOM_STATE),
-            "LightGBM": lgb.LGBMRegressor(n_estimators=600, learning_rate=0.05, num_leaves=63,
-                                          subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
-                                          random_state=C.RANDOM_STATE, verbose=-1),
+            "LightGBM": lgb.LGBMRegressor(n_estimators=800, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                                          random_state=C.RANDOM_STATE, verbose=-1, **best_lgb_params),
             "XGBoost": XGBRegressor(n_estimators=600, learning_rate=0.05, max_depth=7, subsample=0.8,
                                     colsample_bytree=0.8, random_state=C.RANDOM_STATE, n_jobs=-1),
         }
@@ -208,7 +236,7 @@ def forecast_cities(df: pd.DataFrame) -> dict:
         fitted[name] = m
         preds[name] = m.predict(te[features])
     preds["Ensemble (weighted)"] = sum(weights[k] * preds[k] for k in weights)
-    scores = {name: metrics(te[C.TARGET], p) for name, p in preds.items()}
+    scores = {name: metrics(te[C.TARGET], p, preds["Persistence (yesterday)"]) for name, p in preds.items()}
 
     # Plot: model comparison bar chart
     sc = pd.DataFrame(scores).T
@@ -237,6 +265,28 @@ def forecast_cities(df: pd.DataFrame) -> dict:
     np.atleast_1d(axes)[0].legend()
     city_path = save(fig, "13_city_forecast_examples")
 
+    # Rolling-origin backtest: repeat the whole fit/test cycle on three
+    # consecutive 60-day windows, so the scores don't depend on one window.
+    folds = []
+    for k in range(3):
+        f_end = last - pd.Timedelta(days=k * C.TEST_DAYS)
+        f_start = f_end - pd.Timedelta(days=C.TEST_DAYS - 1)
+        f_tr = panel[panel.date < f_start]
+        f_te = panel[(panel.date >= f_start) & (panel.date <= f_end)]
+        row = {"window": f"{f_start.date()} to {f_end.date()}",
+               "Persistence (yesterday)": mean_absolute_error(f_te[C.TARGET], f_te["temp_lag1"])}
+        fold_preds = []
+        for name, m in make_models().items():
+            m.fit(f_tr[features], f_tr[C.TARGET])
+            p = m.predict(f_te[features])
+            fold_preds.append(p)
+            row[name] = mean_absolute_error(f_te[C.TARGET], p)
+        row["Ensemble (mean)"] = mean_absolute_error(f_te[C.TARGET], np.mean(fold_preds, axis=0))
+        folds.append(row)
+    bt = pd.DataFrame(folds).set_index("window")
+    backtest = {"MAE_by_window": bt.round(3).to_dict(orient="index"),
+                "MAE_mean": bt.mean().round(3).to_dict(), "MAE_std": bt.std().round(3).to_dict()}
+
     per_city = te.assign(abs_err=(te[C.TARGET] - te["ensemble"]).abs()).groupby("location_name")["abs_err"].mean()
 
     return {
@@ -245,6 +295,8 @@ def forecast_cities(df: pd.DataFrame) -> dict:
         "features": features,
         "validation_MAE": {k: round(v, 3) for k, v in val_mae.items()},
         "ensemble_weights": {k: round(v, 3) for k, v in weights.items()},
+        "lightgbm_tuning": tuning, "lightgbm_chosen": best_lgb_params,
+        "backtest": backtest,
         "scores": scores,
         "best_cities_MAE": per_city.nsmallest(5).round(2).to_dict(),
         "worst_cities_MAE": per_city.nlargest(5).round(2).to_dict(),

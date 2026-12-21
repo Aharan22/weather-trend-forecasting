@@ -15,7 +15,7 @@ This project analyses the Kaggle **[Global Weather Repository](https://www.kaggl
 | Task | Best model | Test MAE | vs. baseline |
 |---|---|---|---|
 | Global mean temperature, **60-day horizon** | Ensemble (Harmonic regression + Holt-Winters + SARIMAX) | **0.33 °C** (R² 0.81) | Seasonal naive: 1.41 °C |
-| City-level temperature, **next day**, ~200 cities | LightGBM / weighted ensemble of 4 models | **1.20 °C** (R² 0.94) | Persistence: 1.32 °C |
+| City-level temperature, **next day**, ~200 cities | Tuned LightGBM / weighted ensemble of 4 models | **1.19 °C** (R² 0.94; 1.32 °C mean over a 3-window backtest) | Persistence: 1.32 °C (1.46 °C backtest) |
 
 Key findings:
 - **Data quality matters more than model choice here.** I found and fixed a feed-wide glitch day (17 Aug 2026, ~100 cities jumped >8 °C at once), place names geocoded to the wrong country (e.g. "Lom" → Bulgaria/Norway/Russia), translated country names, and sentinel values (-9999).
@@ -64,10 +64,14 @@ The dataset is updated daily on Kaggle, so re-running later will give slightly d
 2. **EDA:** distributions, global and hemisphere trends, precipitation patterns, correlation matrix, temperature vs latitude.
 3. **Forecasting (uses `last_updated`):** strict chronological split, last 60 days held out.
    - Global series: seasonal naive → harmonic regression (basic) → Holt-Winters, SARIMAX + Fourier (AIC-selected) → mean ensemble.
-   - City panel: persistence → Ridge, Random Forest, LightGBM, XGBoost on lag/rolling/calendar/observation-hour features → ensemble weighted by validation MAE.
-   - Metrics: MAE, RMSE, MAPE, R².
-4. **Advanced:** Isolation Forest + seasonally-aware robust z-score anomalies; climate patterns by continent and latitude band; air quality vs weather (Spearman); feature importance by LightGBM gain, permutation importance and mutual information; maps and continent/country comparisons.
+   - City panel: persistence → Ridge, Random Forest, LightGBM (tuned on a validation window), XGBoost on lag/rolling/calendar/observation-hour features → ensemble weighted by validation MAE; plus a 3-window rolling-origin backtest.
+   - Metrics: MAE, RMSE, MAPE, R², bias and skill vs a naive baseline (regression metrics; see REPORT §4 for why not precision/recall).
+4. **Advanced:** Isolation Forest + seasonally-aware robust z-score anomalies, evaluated with precision/recall on 500 injected synthetic anomalies; climate patterns by continent and latitude band; air quality vs weather (Spearman); feature importance by LightGBM gain, permutation importance and mutual information; maps and continent/country comparisons.
 
 ## Demo video
 
 ▶️ *Link to the 1–2 minute demo video: (to be added)*
+
+## Tools
+
+Python, pandas, scikit-learn, statsmodels, LightGBM, XGBoost, matplotlib/seaborn. I used an AI coding assistant to help write and review parts of the code and documentation.

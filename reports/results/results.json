@@ -192,31 +192,41 @@
         "MAE": 1.411,
         "RMSE": 1.518,
         "MAPE_%": 6.41,
-        "R2": -1.67
+        "R2": -1.67,
+        "Bias": 1.381,
+        "Skill_vs_baseline_%": 0.0
       },
       "Harmonic regression": {
         "MAE": 0.428,
         "RMSE": 0.549,
         "MAPE_%": 1.99,
-        "R2": 0.651
+        "R2": 0.651,
+        "Bias": -0.324,
+        "Skill_vs_baseline_%": 69.6
       },
       "Holt-Winters": {
         "MAE": 0.392,
         "RMSE": 0.508,
         "MAPE_%": 1.83,
-        "R2": 0.701
+        "R2": 0.701,
+        "Bias": -0.154,
+        "Skill_vs_baseline_%": 72.3
       },
       "SARIMAX + Fourier": {
         "MAE": 0.327,
         "RMSE": 0.412,
         "MAPE_%": 1.5,
-        "R2": 0.803
+        "R2": 0.803,
+        "Bias": 0.096,
+        "Skill_vs_baseline_%": 76.8
       },
       "Ensemble (mean)": {
         "MAE": 0.334,
         "RMSE": 0.411,
         "MAPE_%": 1.55,
-        "R2": 0.805
+        "R2": 0.805,
+        "Bias": -0.128,
+        "Skill_vs_baseline_%": 76.3
       }
     },
     "figures": {
@@ -290,68 +300,155 @@
       "doy_cos"
     ],
     "validation_MAE": {
-      "Ridge": 1.381,
+      "Ridge": 1.383,
       "Random Forest": 1.354,
-      "LightGBM": 1.346,
-      "XGBoost": 1.351
+      "LightGBM": 1.345,
+      "XGBoost": 1.35
     },
     "ensemble_weights": {
-      "Ridge": 0.246,
+      "Ridge": 0.245,
       "Random Forest": 0.251,
       "LightGBM": 0.252,
       "XGBoost": 0.251
+    },
+    "lightgbm_tuning": [
+      {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "val_MAE": 1.3525
+      },
+      {
+        "num_leaves": 63,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "val_MAE": 1.3501
+      },
+      {
+        "num_leaves": 63,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "val_MAE": 1.3448
+      },
+      {
+        "num_leaves": 127,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "val_MAE": 1.3488
+      }
+    ],
+    "lightgbm_chosen": {
+      "num_leaves": 63,
+      "learning_rate": 0.03,
+      "min_child_samples": 50
+    },
+    "backtest": {
+      "MAE_by_window": {
+        "2026-08-15 to 2026-10-13": {
+          "Persistence (yesterday)": 1.321,
+          "Ridge": 1.305,
+          "Random Forest": 1.217,
+          "LightGBM": 1.19,
+          "XGBoost": 1.198,
+          "Ensemble (mean)": 1.197
+        },
+        "2026-06-16 to 2026-08-14": {
+          "Persistence (yesterday)": 1.458,
+          "Ridge": 1.383,
+          "Random Forest": 1.354,
+          "LightGBM": 1.345,
+          "XGBoost": 1.35,
+          "Ensemble (mean)": 1.337
+        },
+        "2026-04-17 to 2026-06-15": {
+          "Persistence (yesterday)": 1.597,
+          "Ridge": 1.493,
+          "Random Forest": 1.472,
+          "LightGBM": 1.437,
+          "XGBoost": 1.441,
+          "Ensemble (mean)": 1.438
+        }
+      },
+      "MAE_mean": {
+        "Persistence (yesterday)": 1.459,
+        "Ridge": 1.394,
+        "Random Forest": 1.348,
+        "LightGBM": 1.324,
+        "XGBoost": 1.33,
+        "Ensemble (mean)": 1.324
+      },
+      "MAE_std": {
+        "Persistence (yesterday)": 0.138,
+        "Ridge": 0.094,
+        "Random Forest": 0.127,
+        "LightGBM": 0.125,
+        "XGBoost": 0.123,
+        "Ensemble (mean)": 0.121
+      }
     },
     "scores": {
       "Persistence (yesterday)": {
         "MAE": 1.321,
         "RMSE": 1.979,
         "MAPE_%": 8.12,
-        "R2": 0.917
+        "R2": 0.917,
+        "Bias": 0.062,
+        "Skill_vs_baseline_%": 0.0
       },
       "Ridge": {
-        "MAE": 1.311,
-        "RMSE": 1.831,
-        "MAPE_%": 7.86,
-        "R2": 0.929
+        "MAE": 1.305,
+        "RMSE": 1.821,
+        "MAPE_%": 7.79,
+        "R2": 0.93,
+        "Bias": -0.258,
+        "Skill_vs_baseline_%": 1.2
       },
       "Random Forest": {
-        "MAE": 1.222,
-        "RMSE": 1.781,
-        "MAPE_%": 7.56,
-        "R2": 0.933
+        "MAE": 1.217,
+        "RMSE": 1.772,
+        "MAPE_%": 7.5,
+        "R2": 0.934,
+        "Bias": 0.017,
+        "Skill_vs_baseline_%": 7.9
       },
       "LightGBM": {
-        "MAE": 1.195,
-        "RMSE": 1.72,
-        "MAPE_%": 7.27,
-        "R2": 0.937
+        "MAE": 1.192,
+        "RMSE": 1.716,
+        "MAPE_%": 7.24,
+        "R2": 0.938,
+        "Bias": -0.095,
+        "Skill_vs_baseline_%": 9.8
       },
       "XGBoost": {
-        "MAE": 1.201,
-        "RMSE": 1.727,
-        "MAPE_%": 7.28,
-        "R2": 0.937
+        "MAE": 1.197,
+        "RMSE": 1.721,
+        "MAPE_%": 7.23,
+        "R2": 0.937,
+        "Bias": -0.117,
+        "Skill_vs_baseline_%": 9.4
       },
       "Ensemble (weighted)": {
-        "MAE": 1.201,
-        "RMSE": 1.731,
-        "MAPE_%": 7.32,
-        "R2": 0.937
+        "MAE": 1.197,
+        "RMSE": 1.724,
+        "MAPE_%": 7.27,
+        "R2": 0.937,
+        "Bias": -0.112,
+        "Skill_vs_baseline_%": 9.4
       }
     },
     "best_cities_MAE": {
-      "Colombo": 0.25,
-      "Apia": 0.29,
+      "Colombo": 0.26,
+      "Apia": 0.3,
       "Majuro": 0.33,
-      "Port Of Spain": 0.33,
-      "Panama City": 0.33
+      "Castries": 0.33,
+      "Port Of Spain": 0.33
     },
     "worst_cities_MAE": {
       "Tokyo": 2.8,
-      "Ulaanbaatar": 2.68,
-      "Bishkek": 2.63,
+      "Bishkek": 2.67,
+      "Ulaanbaatar": 2.64,
       "Astana": 2.58,
-      "Sarajevo": 2.54
+      "Sarajevo": 2.5
     },
     "figures": {
       "comparison": "reports/figures/12_city_model_comparison.png",
@@ -454,6 +551,26 @@
           "temp_robust_z": -7.8
         }
       ],
+      "detector_evaluation_injected": {
+        "Isolation Forest": {
+          "precision": 0.006,
+          "recall": 0.02,
+          "F1": 0.009,
+          "flags": 1683
+        },
+        "Robust z-score (|z|>3.5)": {
+          "precision": 0.183,
+          "recall": 0.788,
+          "F1": 0.297,
+          "flags": 2154
+        },
+        "robust_z_recall_by_shift_size": {
+          "6-9 \u00b0C": 0.57,
+          "9-12 \u00b0C": 0.834,
+          "12-15 \u00b0C": 0.965
+        },
+        "n_injected": 500
+      },
       "anomaly_rate_by_continent_pct": {
         "Africa": {
           "Isolation Forest": 0.31,
@@ -727,18 +844,18 @@
         }
       },
       "forecaster_permutation_importance": {
-        "temp_lag1": 3.237,
-        "temp_roll30": 0.634,
-        "temp_roll7": 0.629,
-        "latitude": 0.149,
-        "obs_hour_lag1": 0.14,
-        "hour_sin": 0.123,
-        "humidity_lag1": 0.082,
+        "temp_lag1": 3.35,
+        "temp_roll7": 0.705,
+        "temp_roll30": 0.41,
+        "hour_sin": 0.149,
+        "obs_hour_lag1": 0.138,
+        "latitude": 0.127,
+        "humidity_lag1": 0.068,
         "pressure_mb_lag1": 0.043,
-        "precip_mm_lag1": 0.041,
-        "temp_lag2": 0.037,
-        "abs_latitude": 0.037,
-        "temp_last_year": 0.033
+        "temp_last_year": 0.038,
+        "precip_mm_lag1": 0.036,
+        "temp_lag2": 0.033,
+        "temp_lag14": 0.031
       }
     },
     "figures": {

@@ -24,6 +24,52 @@ AQ_SHORT = {
 
 
 # --------------------------------------------------------------------------- anomaly detection
+def _robust_z(d: pd.DataFrame, col: str = "temperature_celsius"):
+    """Deviation from the city's own 31-day centred rolling median, scaled by
+    the city's median absolute deviation (MAD). Expects d sorted by city, date."""
+    roll = d.groupby("location_name")[col].transform(
+        lambda s: s.rolling(31, center=True, min_periods=10).median())
+    resid = d[col] - roll
+    mad = resid.groupby(d["location_name"]).transform(lambda s: (s - s.median()).abs().median())
+    # floor the MAD at 1 °C so very stable tropical cities are not over-flagged
+    return 0.6745 * resid / mad.clip(lower=1.0), roll
+
+
+def evaluate_detectors(df: pd.DataFrame, feats: list[str], n_inject: int = 500) -> dict:
+    """The data has no anomaly labels, so precision/recall can't be measured
+    directly. Instead we inject known synthetic anomalies (temperature
+    shifted by ±6 to ±15 °C on random city-days) into a copy and check how
+    many each detector finds (recall) and how many of its flags are injected
+    ones (precision). Precision is a lower bound: some 'false' flags are real
+    anomalies that were already in the data."""
+    rng = np.random.default_rng(cfg.RANDOM_STATE)
+    d = df.sort_values(["location_name", "date"]).copy()
+    idx = rng.choice(d.index.values, size=n_inject, replace=False)
+    shift = rng.uniform(6, 15, n_inject) * rng.choice([-1, 1], n_inject)
+    d.loc[idx, "temperature_celsius"] += shift
+    truth = d.index.isin(idx)
+
+    z, _ = normalize(d, feats)
+    iso = IsolationForest(n_estimators=200, contamination=0.01, random_state=cfg.RANDOM_STATE, n_jobs=-1)
+    flags = {"Isolation Forest": iso.fit_predict(z) == -1,
+             "Robust z-score (|z|>3.5)": (_robust_z(d)[0].abs() > 3.5).values}
+    res = {}
+    for name, f in flags.items():
+        tp = int((f & truth).sum())
+        prec, rec = tp / max(f.sum(), 1), tp / n_inject
+        res[name] = {"precision": round(prec, 3), "recall": round(rec, 3),
+                     "F1": round(2 * prec * rec / max(prec + rec, 1e-9), 3), "flags": int(f.sum())}
+    # recall by size of the injected shift
+    by_size = {}
+    zf = flags["Robust z-score (|z|>3.5)"]
+    for lo, hi in [(6, 9), (9, 12), (12, 15)]:
+        sel = d.index.isin(idx[(np.abs(shift) >= lo) & (np.abs(shift) < hi)])
+        by_size[f"{lo}-{hi} °C"] = round(float((zf & sel).sum() / sel.sum()), 3)
+    res["robust_z_recall_by_shift_size"] = by_size
+    res["n_injected"] = n_inject
+    return res
+
+
 def anomalies(df: pd.DataFrame) -> dict:
     out, figs = {}, {}
     feats = ["temperature_celsius", "humidity", "pressure_mb", "precip_mm", "wind_kph",
@@ -41,12 +87,7 @@ def anomalies(df: pd.DataFrame) -> dict:
     # (b) Univariate, seasonally aware: deviation of each day's temperature
     # from the city's own 30-day centred rolling mean (robust z-score)
     d = df.sort_values(["location_name", "date"])
-    roll = d.groupby("location_name")["temperature_celsius"].transform(
-        lambda s: s.rolling(31, center=True, min_periods=10).median())
-    resid = d["temperature_celsius"] - roll
-    mad = resid.groupby(d["location_name"]).transform(lambda s: (s - s.median()).abs().median())
-    # floor the MAD at 1 °C so very stable tropical cities are not over-flagged
-    d["temp_robust_z"] = 0.6745 * resid / mad.clip(lower=1.0)
+    d["temp_robust_z"], roll = _robust_z(d)
     d["temp_anomaly"] = d["temp_robust_z"].abs() > 3.5
     out["temperature_anomalies_robust_z"] = int(d["temp_anomaly"].sum())
     top = d.loc[d["temp_robust_z"].abs().nlargest(8).index,
@@ -78,6 +119,7 @@ def anomalies(df: pd.DataFrame) -> dict:
     axes[2].set(title="Anomaly rate by continent", ylabel="% of observations", xlabel="")
     axes[2].tick_params(axis="x", rotation=20)
     figs["anomalies"] = save(fig, "20_anomaly_detection")
+    out["detector_evaluation_injected"] = evaluate_detectors(df, feats)
     out["anomaly_rate_by_continent_pct"] = rate.round(2).to_dict(orient="index")
     out["city_with_most_temperature_anomalies"] = city
     return {"stats": out, "figures": figs}
