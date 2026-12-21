@@ -1,0 +1,6 @@
+data/GlobalWeatherRepository.csv
+data/processed/
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
