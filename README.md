@@ -70,7 +70,7 @@ The dataset is updated daily on Kaggle, so re-running later will give slightly d
 
 ## Demo video
 
-▶️ *Link to the 1–2 minute demo video: (to be added)*
+▶️ [Watch the demo video (Google Drive)](https://drive.google.com/file/d/1YU_ZTp_cBOZJY4ytz8YWqqitv4rp6r9U/view?usp=sharing)
 
 ## Tools
 
