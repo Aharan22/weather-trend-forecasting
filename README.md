@@ -74,4 +74,4 @@ The dataset is updated daily on Kaggle, so re-running later will give slightly d
 
 ## Tools
 
-Python, pandas, scikit-learn, statsmodels, LightGBM, XGBoost, matplotlib/seaborn. I used an AI coding assistant to help write and review parts of the code and documentation.
+Python, pandas, scikit-learn, statsmodels, LightGBM, XGBoost, matplotlib/seaborn.
